@@ -1,0 +1,108 @@
+name: Night Shift WebXR Deployment
+
+on:
+  workflow_dispatch:
+  push:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Locate game HTML and prepare site
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p _site "$RUNNER_TEMP/nightshift-unpacked"
+          SOURCE=""
+
+          echo "Repository root contents:"
+          ls -la
+
+          # First look for the extracted project in the repository, including
+          # when GitHub uploaded it inside an extra parent folder.
+          SOURCE="$(find . -type f \
+            \( -path '*/web/index.html' \
+               -o -path '*/app/src/main/assets/index.html' \
+               -o -name 'home-defense-vr.html' \
+               -o -path './index.html' \) \
+            -not -path './.git/*' \
+            -not -path './_site/*' \
+            -print -quit || true)"
+
+          # If the repository contains only the project ZIP, unzip it here.
+          if [ -z "$SOURCE" ]; then
+            echo "No extracted HTML found. Checking ZIP files..."
+            n=0
+            while IFS= read -r -d '' archive; do
+              n=$((n + 1))
+              target="$RUNNER_TEMP/nightshift-unpacked/archive-$n"
+              mkdir -p "$target"
+              echo "Checking archive: $archive"
+              if unzip -oq "$archive" -d "$target"; then
+                SOURCE="$(find "$target" -type f \
+                  \( -path '*/web/index.html' \
+                     -o -path '*/app/src/main/assets/index.html' \
+                     -o -name 'home-defense-vr.html' \
+                     -o -name 'index.html' \) \
+                  -print -quit || true)"
+                if [ -n "$SOURCE" ]; then
+                  break
+                fi
+              else
+                echo "Skipping unreadable ZIP: $archive"
+              fi
+            done < <(find . -type f -iname '*.zip' -not -path './.git/*' -print0)
+          fi
+
+          # Last fallback for a standalone HTML file with any filename.
+          if [ -z "$SOURCE" ]; then
+            SOURCE="$(find . -type f -iname '*.html' \
+              -not -path './.git/*' \
+              -not -path './_site/*' \
+              -print -quit || true)"
+          fi
+
+          if [ -z "$SOURCE" ] || [ ! -s "$SOURCE" ]; then
+            echo "ERROR: No game HTML file was found."
+            echo "Upload/extract the project ZIP, or commit web/index.html, app/src/main/assets/index.html, or home-defense-vr.html."
+            echo "Files found in this repository:"
+            find . -maxdepth 5 -type f -not -path './.git/*' -print | sort | head -250
+            exit 1
+          fi
+
+          cp "$SOURCE" _site/index.html
+          test -s _site/index.html
+          echo "Website source: $SOURCE"
+          echo "Prepared Pages site: _site/index.html"
+          ls -lh _site/index.html
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+      - name: Print published URL
+        run: echo "Night Shift WebXR is live at ${{ steps.deployment.outputs.page_url }}"
