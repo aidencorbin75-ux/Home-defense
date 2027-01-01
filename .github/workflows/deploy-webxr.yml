@@ -1,14 +1,10 @@
-name: Deploy Night Shift WebXR
+name: Night Shift WebXR Deployment
 
 on:
   workflow_dispatch:
-
   push:
     branches:
       - main
-    paths:
-      - 'web/**'
-      - '.github/workflows/deploy-webxr.yml'
 
 permissions:
   contents: read
@@ -16,7 +12,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: github-pages
+  group: pages
   cancel-in-progress: true
 
 jobs:
@@ -28,22 +24,29 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
 
     steps:
-      - name: Checkout Repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Configure GitHub Pages
+      - name: Verify Website Files
+        run: |
+          if [ ! -f web/index.html ]; then
+            echo "ERROR: web/index.html is missing"
+            exit 1
+          fi
+
+      - name: Configure Pages
         uses: actions/configure-pages@v5
 
-      - name: Upload WebXR Game
+      - name: Upload Website
         uses: actions/upload-pages-artifact@v4
         with:
-          path: ./web
+          path: web
 
-      - name: Deploy WebXR Game
+      - name: Deploy Website
         id: deployment
         uses: actions/deploy-pages@v4
 
-      - name: Show Website URL
+      - name: Display Website
         run: |
-          echo "Night Shift WebXR deployed!"
+          echo "Deployment successful!"
           echo "${{ steps.deployment.outputs.page_url }}"
