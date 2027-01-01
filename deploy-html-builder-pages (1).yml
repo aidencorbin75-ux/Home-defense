@@ -1,0 +1,83 @@
+name: Deploy HTML to APK Builder
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare website files
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p _site
+
+          # Use index.html at the repository root when available.
+          if [ -f "index.html" ]; then
+            SOURCE_DIR="."
+            HTML_FILE="index.html"
+          else
+            # Otherwise find the first HTML page in the repository.
+            HTML_FILE="$(find . -type f -iname '*.html' \
+              -not -path './.git/*' \
+              -not -path './.github/*' \
+              -not -path './_site/*' \
+              -print -quit || true)"
+
+            if [ -z "$HTML_FILE" ]; then
+              echo "ERROR: No .html file exists in this repository."
+              echo "Put your web app file in the repository root and name it index.html."
+              echo "Files currently in the repository:"
+              find . -maxdepth 3 -type f -not -path './.git/*' | sort | head -200
+              exit 1
+            fi
+            SOURCE_DIR="$(dirname "$HTML_FILE")"
+          fi
+
+          # Copy the selected page and its neighboring assets.
+          if [ "$SOURCE_DIR" = "." ]; then
+            rsync -a --exclude='.git/' --exclude='.github/' --exclude='_site/' ./ _site/
+          else
+            rsync -a "$SOURCE_DIR/" _site/
+          fi
+
+          # GitHub Pages expects this exact entry-point name.
+          cp "$HTML_FILE" _site/index.html
+
+          test -s _site/index.html
+          echo "Prepared website entry point: _site/index.html"
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+      - name: Print website URL
+        run: echo "Published at ${{ steps.deployment.outputs.page_url }}"
