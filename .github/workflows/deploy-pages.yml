@@ -1,4 +1,4 @@
-name: Deploy HTML to APK Builder
+name: Deploy HTML Builder Website
 
 on:
   workflow_dispatch:
@@ -18,66 +18,83 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Prepare website files
+      - name: Prepare Website
         shell: bash
         run: |
           set -euo pipefail
+
           mkdir -p _site
+          mkdir -p "$RUNNER_TEMP/extracted"
 
-          # Use index.html at the repository root when available.
-          if [ -f "index.html" ]; then
-            SOURCE_DIR="."
-            HTML_FILE="index.html"
-          else
-            # Otherwise find the first HTML page in the repository.
-            HTML_FILE="$(find . -type f -iname '*.html' \
-              -not -path './.git/*' \
-              -not -path './.github/*' \
-              -not -path './_site/*' \
-              -print -quit || true)"
+          # Extract ZIP files from the repository
+          find . -maxdepth 4 -type f -iname '*.zip' \
+            -not -path './.git/*' \
+            -print0 |
+          while IFS= read -r -d '' file; do
+            echo "Extracting $file"
+            unzip -oq "$file" \
+              -d "$RUNNER_TEMP/extracted"
+          done
 
-            if [ -z "$HTML_FILE" ]; then
-              echo "ERROR: No .html file exists in this repository."
-              echo "Put your web app file in the repository root and name it index.html."
-              echo "Files currently in the repository:"
-              find . -maxdepth 3 -type f -not -path './.git/*' | sort | head -200
-              exit 1
-            fi
-            SOURCE_DIR="$(dirname "$HTML_FILE")"
+          # Find index.html inside extracted files
+          HTML=$(find "$RUNNER_TEMP/extracted" \
+            -type f -iname 'index.html' \
+            -print -quit || true)
+
+          # Also search for other HTML files
+          if [ -z "$HTML" ]; then
+            HTML=$(find "$RUNNER_TEMP/extracted" \
+              -type f -iname '*.html' \
+              -print -quit || true)
           fi
 
-          # Copy the selected page and its neighboring assets.
-          if [ "$SOURCE_DIR" = "." ]; then
-            rsync -a --exclude='.git/' --exclude='.github/' --exclude='_site/' ./ _site/
-          else
-            rsync -a "$SOURCE_DIR/" _site/
+          # Check repository root
+          if [ -z "$HTML" ] && [ -f index.html ]; then
+            HTML="index.html"
           fi
 
-          # GitHub Pages expects this exact entry-point name.
-          cp "$HTML_FILE" _site/index.html
+          if [ -z "$HTML" ]; then
+            echo "ERROR: No HTML found, including inside ZIP files."
+            exit 1
+          fi
+
+          echo "Found website: $HTML"
+
+          DIR=$(dirname "$HTML")
+
+          rsync -a \
+            --exclude='.github/' \
+            --exclude='*.zip' \
+            "$DIR/" _site/
+
+          cp "$HTML" _site/index.html
 
           test -s _site/index.html
-          echo "Prepared website entry point: _site/index.html"
 
-      - name: Configure GitHub Pages
+          echo "Website successfully prepared!"
+
+      - name: Configure Pages
         uses: actions/configure-pages@v5
 
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+      - name: Upload Website
+        uses: actions/upload-pages-artifact@v4
         with:
           path: _site
 
-      - name: Deploy to GitHub Pages
+      - name: Deploy Website
         id: deployment
         uses: actions/deploy-pages@v4
 
-      - name: Print website URL
-        run: echo "Published at ${{ steps.deployment.outputs.page_url }}"
+      - name: Show Website
+        run: |
+          echo "Website deployed!"
+          echo "${{ steps.deployment.outputs.page_url }}"
